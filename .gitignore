@@ -1,0 +1,13 @@
+# 大体积资产目录（不纳入版本库）
+FBX_All/
+FBX_Export/
+VRMA_Export/
+models/
+**/FBX_All/
+**/FBX_Export/
+**/VRMA_Export/
+**/models/
+
+# Python 缓存
+__pycache__/
+*.pyc

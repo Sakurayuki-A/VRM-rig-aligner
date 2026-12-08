@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>KAWAII ANIMATIONS - VRM preview</title>
+<style>
+  :root {
+    --bg: #161616; --panel: #1c1c1c; --line: #2e2e2e;
+    --fg: #ececec; --dim: #8a8a8a; --accent: #00DECB;
+    --accent-dim: rgba(0, 222, 203, .16);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--fg);
+    font: 13px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  #app { display: flex; height: 100%; }
+  #side { width: 272px; flex: none; background: var(--panel);
+    border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+  #side h1 { font-size: 11px; font-weight: 600; letter-spacing: .08em;
+    color: var(--dim); margin: 16px 16px 6px; text-transform: uppercase; }
+  #model { font: inherit; font-size: 12px; color: var(--fg);
+    background: #222; border: 1px solid var(--line); border-radius: 6px;
+    margin: 0 16px 12px; padding: 5px 8px; cursor: pointer;
+    -webkit-appearance: none; appearance: none; }
+  #model:hover { border-color: #444; }
+  #model:focus { outline: none; border-color: var(--accent); }
+  #list { flex: 1; overflow-y: auto; padding: 0 8px 12px; }
+  .item { padding: 7px 10px; border-radius: 6px; cursor: pointer;
+    color: var(--dim); display: flex; align-items: baseline; gap: 8px; }
+  .item:hover { background: #232323; color: var(--fg); }
+  .item.on { background: var(--accent-dim); color: var(--accent); }
+  .item .nm { flex: 1; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; }
+  .item .d { font-variant-numeric: tabular-nums; opacity: .5; font-size: 11px; }
+  #bar { border-top: 1px solid var(--line); padding: 12px 14px 14px; }
+  #now { font-size: 12px; margin-bottom: 8px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  #track { height: 4px; background: #262626; border-radius: 2px; cursor: pointer; }
+  #fill { height: 100%; width: 0; background: var(--accent); border-radius: 2px; }
+  #ctrl { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+  button { background: #262626; color: var(--fg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 9px; cursor: pointer; font: inherit;
+    white-space: nowrap; }
+  button:hover { border-color: #444; }
+  #time { color: var(--dim); font-variant-numeric: tabular-nums;
+    margin-left: auto; font-size: 11px; white-space: nowrap; flex: none; }
+  #stage { flex: 1; position: relative; }
+  canvas { display: block; }
+  #overlay { position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; text-align: center;
+    padding: 40px; color: var(--dim); background: rgba(22,22,22,.94);
+    transition: opacity .4s; }
+  #overlay.hide { opacity: 0; pointer-events: none; }
+  #overlay code { background: #222; padding: 2px 6px; border-radius: 4px;
+    color: var(--accent); }
+  #pbar { width: 260px; height: 3px; background: #262626; border-radius: 2px;
+    overflow: hidden; }
+  #pfill { height: 100%; width: 0; background: var(--accent); }
+  #badge { position: absolute; left: 14px; bottom: 12px; font-size: 11px;
+    color: #6a6a6a; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>VRM preview - 15 actions</h1>
+    <select id="model"></select>
+    <div id="list"></div>
+    <div id="bar">
+      <div id="now">—</div>
+      <div id="track"><div id="fill"></div></div>
+      <div id="ctrl">
+        <button id="play">Pause</button>
+        <button id="skel">Skeleton</button>
+        <button id="follow" class="on">Follow</button>
+        <span id="time">0.00 / 0.00 s</span>
+      </div>
+    </div>
+  </aside>
+  <main id="stage">
+    <div id="overlay">
+      <div id="msg">Loading model...</div>
+      <div id="pbar"><div id="pfill"></div></div>
+    </div>
+    <div id="badge">Space play/pause &middot; &larr; &rarr; change action &middot; B skeleton overlay &middot; drag to orbit</div>
+  </main>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+    "@pixiv/three-vrm": "https://unpkg.com/@pixiv/three-vrm@3.6.1/lib/three-vrm.module.js",
+    "@pixiv/three-vrm-animation": "https://unpkg.com/@pixiv/three-vrm-animation@3.6.1/lib/three-vrm-animation.module.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { VRMLoaderPlugin } from '@pixiv/three-vrm';
+import { VRMAnimationLoaderPlugin, createVRMAnimationClip }
+  from '@pixiv/three-vrm-animation';
+
+const MODELS = [
+  ['models/Rusk_vrm1_spring.vrm', 'Rusk (spring bones added)'],
+  ['models/Karin_vrm1_spring.vrm', 'Karin (spring bones added)'],
+  ['models/Karin_vrm1.vrm', 'Karin (original, no springs)'],
+  ['models/Rusk_vrm1.vrm', 'Rusk (original, no springs)'],
+  ['models/Tlipoca_school__vrm1.vrm', 'Tlipoca (school uniform)'],
+];
+let modelIdx = 0;
+
+const FILES = [
+  ['Anim_KA_Idle01_breathing', 'Idle breathing'],
+  ['Anim_KA_Walk01', 'Walk'],
+  ['Anim_KA_Run01', 'Run'],
+  ['Anim_KA_Jump01_Loop', 'Jump'],
+  ['Anim_KA_Combat_BareHands_Combo1', 'Bare-hand combo'],
+  ['Anim_KA_Speak01_Normal_Loop', 'Talk'],
+  ['Anim_KA_Death_Ground', 'Death (ground)'],
+  ['Anim_KA_Idle13_Dance01', 'Dance'],
+  ['Anim_KA_Idle18_Shy', 'Shy'],
+  ['Anim_KA_Idle36_Yay', 'Yay'],
+  ['Anim_KA_Idle41_CuteShyPose', 'Cute shy'],
+  ['Anim_KA_Idle45_WaveHandSlightly', 'Slight wave'],
+  ['Anim_KA_Idle71_CatPose', 'Cat paw'],
+  ['Anim_KA_Idle73_IdolPose', 'Idol pose'],
+  ['Anim_KA_Idle74_Cheer', 'Cheer'],
+];
+
+const stage = document.getElementById('stage');
+const overlay = document.getElementById('overlay');
+const msg = document.getElementById('msg');
+const pfill = document.getElementById('pfill');
+
+// ---------- renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x161616);
+scene.fog = new THREE.Fog(0x161616, 8, 26);
+
+const camera = new THREE.PerspectiveCamera(32, 1, 0.05, 200);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 0.8;
+controls.maxDistance = 12;
+controls.maxPolarAngle = Math.PI * 0.495;
+
+// lighting (MToon is sensitive to directional light, so use a soft hemisphere light + key light)
+scene.add(new THREE.AmbientLight(0xffffff, 1.4));
+const hemi = new THREE.HemisphereLight(0xe6fffb, 0x2a2a2a, 1.1);
+scene.add(hemi);
+const key = new THREE.DirectionalLight(0xffffff, 1.9);
+key.position.set(1.6, 3.2, 2.4);
+scene.add(key);
+const rim = new THREE.DirectionalLight(0x00decb, 0.55);
+rim.position.set(-2.0, 1.6, -2.2);
+scene.add(rim);
+
+// ground
+const grid = new THREE.GridHelper(24, 48, 0x353535, 0x242424);
+grid.position.y = 0.001;
+scene.add(grid);
+const disc = new THREE.Mesh(
+  new THREE.CircleGeometry(6, 64).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0x1a1a1a }));
+scene.add(disc);
+
+// ---------- FBX skeleton overlay ----------
+// The FBX is in centimetres; the whole group is scaled down to metres.
+// SkeletonHelper is not used: the UE skeleton has helper bones such as
+// ik_hand_root / ik_foot_root / interaction / center_of_mass that all sit at the
+// origin (0,0,0), and SkeletonHelper would draw lines from the origin to the
+// hands and feet - long diagonals across the body that look like broken limbs.
+// Bone lines are collected here instead, filtering those helpers out.
+const skeletonGroup = new THREE.Group();
+skeletonGroup.scale.setScalar(0.01);
+skeletonGroup.visible = false;
+scene.add(skeletonGroup);
+
+// Whitelist: draw only the real humanoid chains.
+// Helper bones are filtered out: ik_hand_root / ik_foot_root / interaction /
+// center_of_mass all sit at the origin (0,0,0) and would draw long diagonals
+// across the body.
+const BONE_SKIP = /^(ik_|weapon|wrist_inner|wrist_outer|ankle_bck|interaction$|center_of_mass$)/;
+
+const boneLineMat = new THREE.LineBasicMaterial({
+  color: 0x00decb, depthTest: false, transparent: true, opacity: 0.85,
+});
+const jointMat = new THREE.PointsMaterial({
+  color: 0xa8fff5, size: 3.2, sizeAttenuation: false,
+  depthTest: false, transparent: true, opacity: 0.9,
+});
+
+let skeletonLines = null, skeletonPoints = null;
+let skelPairs = [], skelBones = [];
+let fbxRoot = null, fbxMixer = null, fbxAction = null;
+let showSkeleton = false;
+let skeletonName = null;
+const fbxLoader = new FBXLoader();
+const fbxCache = new Map();       // name -> obj
+const _bv = new THREE.Vector3();
+
+function clearSkeleton() {
+  for (const o of [skeletonLines, skeletonPoints]) {
+    if (!o) continue;
+    scene.remove(o);
+    o.geometry.dispose();
+  }
+  skeletonLines = null; skeletonPoints = null;
+  skelPairs = []; skelBones = [];
+  while (skeletonGroup.children.length) {
+    skeletonGroup.remove(skeletonGroup.children[0]);
+  }
+  fbxRoot = null; fbxMixer = null; fbxAction = null;
+}
+
+function applySkeleton(obj) {
+  clearSkeleton();
+  fbxRoot = obj;
+  skeletonGroup.add(obj);
+
+  obj.traverse(o => {
+    if (o.isBone && !BONE_SKIP.test(o.name)) skelBones.push(o);
+  });
+  const keep = new Set(skelBones);
+  for (const b of skelBones) {
+    if (b.parent && b.parent.isBone && keep.has(b.parent)) skelPairs.push([b.parent, b]);
+  }
+
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position',
+    new THREE.BufferAttribute(new Float32Array(skelPairs.length * 6), 3));
+  skeletonLines = new THREE.LineSegments(lg, boneLineMat);
+  skeletonLines.frustumCulled = false;
+  skeletonLines.renderOrder = 998;
+  scene.add(skeletonLines);
+
+  const pg = new THREE.BufferGeometry();
+  pg.setAttribute('position',
+    new THREE.BufferAttribute(new Float32Array(skelBones.length * 3), 3));
+  skeletonPoints = new THREE.Points(pg, jointMat);
+  skeletonPoints.frustumCulled = false;
+  skeletonPoints.renderOrder = 999;
+  scene.add(skeletonPoints);
+
+  if (obj.animations.length) {
+    fbxMixer = new THREE.AnimationMixer(obj);
+    fbxAction = fbxMixer.clipAction(obj.animations[0]);
+    fbxAction.play();
+    // Do not set paused: paused makes _updateTimeScale return 0, and
+    // mixer.setTime() zeroes action.time first, so time never advances.
+    // Write fbxAction.time directly each frame and then call update(0).
+  }
+  setSkeletonVisible(showSkeleton);
+}
+
+function setSkeletonVisible(v) {
+  skeletonGroup.visible = v && !!fbxRoot;
+  if (skeletonLines) skeletonLines.visible = v;
+  if (skeletonPoints) skeletonPoints.visible = v;
+}
+
+function updateSkeletonGeometry() {
+  if (!skeletonLines) return;
+  const lp = skeletonLines.geometry.attributes.position;
+  const a = lp.array;
+  let j = 0;
+  for (let i = 0; i < skelPairs.length; i++) {
+    const p = skelPairs[i][0], c = skelPairs[i][1];
+    p.getWorldPosition(_bv);
+    a[j++] = _bv.x; a[j++] = _bv.y; a[j++] = _bv.z;
+    c.getWorldPosition(_bv);
+    a[j++] = _bv.x; a[j++] = _bv.y; a[j++] = _bv.z;
+  }
+  lp.needsUpdate = true;
+
+  const pp = skeletonPoints.geometry.attributes.position;
+  const b = pp.array;
+  let k = 0;
+  for (let i = 0; i < skelBones.length; i++) {
+    skelBones[i].getWorldPosition(_bv);
+    b[k++] = _bv.x; b[k++] = _bv.y; b[k++] = _bv.z;
+  }
+  pp.needsUpdate = true;
+}
+
+function loadSkeleton(name) {
+  skeletonName = name;
+  if (fbxCache.has(name)) {
+    applySkeleton(fbxCache.get(name).clone(true));
+    return;
+  }
+  fbxLoader.load('FBX_Export/' + name + '.fbx', (obj) => {
+    fbxCache.set(name, obj);
+    if (skeletonName !== name) return;   // the user already switched away
+    applySkeleton(obj.clone(true));
+  }, undefined, (err) => {
+    console.warn('failed to load FBX skeleton', name, err);
+  });
+}
+
+// ---------- loaders ----------
+const loader = new GLTFLoader();
+loader.register((parser) => new VRMLoaderPlugin(parser));
+loader.register((parser) => new VRMAnimationLoaderPlugin(parser));
+
+let vrm = null, mixer = null, action = null, clip = null;
+let playing = true, follow = true, curIdx = -1;
+let hipsNode = null;
+
+const followTarget = new THREE.Vector3(0, 1.0, 0);
+const prevFollow = new THREE.Vector3(0, 1.0, 0);
+const tmp = new THREE.Vector3();
+
+function setOverlay(text, show, pct) {
+  msg.textContent = text;
+  if (pct !== undefined) pfill.style.width = (pct * 100).toFixed(0) + '%';
+  overlay.classList.toggle('hide', !show);
+}
+
+// ---------- model ----------
+const modelSel = document.getElementById('model');
+
+function disposeVrm() {
+  if (!vrm) return;
+  scene.remove(vrm.scene);
+  vrm.scene.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) {
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      ms.forEach((m) => { if (m && m.dispose) m.dispose(); });
+    }
+  });
+  vrm = null; mixer = null; action = null; clip = null; hipsNode = null;
+}
+
+function loadModel(idx) {
+  const [url, label] = MODELS[idx];
+  modelIdx = idx;
+  modelSel.value = String(idx);
+  setOverlay('Loading ' + label + '...', true, 0);
+
+  disposeVrm();
+
+  loader.load(url, (gltf) => {
+    vrm = gltf.userData.vrm;
+    if (!vrm) {
+      setOverlay('This file is not a VRM, or the VRM extension failed to parse', true);
+      return;
+    }
+    vrm.scene.traverse((o) => { o.frustumCulled = false; });
+    scene.add(vrm.scene);
+    hipsNode = vrm.humanoid?.getRawBoneNode('hips') || null;
+
+    // frame the camera from the model height
+    const box = new THREE.Box3().setFromObject(vrm.scene);
+    const h = Math.max(1.0, box.max.y - box.min.y);
+    followTarget.set(0, h * 0.55, 0);
+    prevFollow.copy(followTarget);
+    controls.target.copy(followTarget);
+    camera.position.set(h * 0.55, h * 0.62, h * 1.75);
+    controls.update();
+
+    mixer = new THREE.AnimationMixer(vrm.scene);
+    setOverlay('Model ready', false);
+    select(curIdx < 0 ? 0 : curIdx);
+  }, (ev) => {
+    if (ev.total) setOverlay('Loading ' + label + '... ' + (ev.loaded / 1048576).toFixed(1) +
+      ' / ' + (ev.total / 1048576).toFixed(1) + ' MB', true, ev.loaded / ev.total);
+  }, (err) => {
+    console.error(err);
+    setOverlay('Model failed to load: ' + err.message +
+      '\n\nServe over http (file:// forbids fetch): python -m http.server 8000', true);
+  });
+}
+
+MODELS.forEach(([, label], i) => {
+  const o = document.createElement('option');
+  o.value = String(i);
+  o.textContent = label;
+  modelSel.appendChild(o);
+});
+modelSel.onchange = () => loadModel(parseInt(modelSel.value, 10));
+loadModel(0);
+
+// When a model lacks an optional humanoid bone, the spec requires folding that
+// bone's rotation into its children.
+// （how_to_transform_human_pose.md「When the target model has few bones」）。
+// three-vrm's createVRMAnimationClip just skips a missing bone instead of folding
+// it. Rusk has no upperChest, which rotates up to 25 deg in the animation, so
+// without this the whole upper body leans.
+const FOLD_CHILDREN = {
+  upperChest: ['neck', 'leftShoulder', 'rightShoulder'],
+};
+
+function foldMissingBones(clip, vrmAnim, vrm) {
+  const h = vrm && vrm.humanoid;
+  if (!h || !vrmAnim || !vrmAnim.humanoidTracks) return clip;
+
+  for (const [bone, kids] of Object.entries(FOLD_CHILDREN)) {
+    if (h.getNormalizedBoneNode(bone)) continue;          // the model has this bone
+    const src = vrmAnim.humanoidTracks.rotation.get(bone);
+    if (!src) continue;
+
+    for (const k of kids) {
+      const node = h.getNormalizedBoneNode(k);
+      if (!node) continue;
+      const tr = clip.tracks.find((t) => t.name === node.name + '.quaternion');
+      if (!tr || tr.values.length !== src.values.length) continue;
+      const a = src.values;
+      const b = tr.values;
+      for (let i = 0; i < b.length; i += 4) {
+        // q = q_upperChest * q_child (parent first)
+        const ax = a[i], ay = a[i + 1], az = a[i + 2], aw = a[i + 3];
+        const bx = b[i], by = b[i + 1], bz = b[i + 2], bw = b[i + 3];
+        b[i]     = aw * bx + ax * bw + ay * bz - az * by;
+        b[i + 1] = aw * by - ax * bz + ay * bw + az * bx;
+        b[i + 2] = aw * bz + ax * by - ay * bx + az * bw;
+        b[i + 3] = aw * bw - ax * bx - ay * by - az * bz;
+      }
+    }
+  }
+  return clip;
+}
+
+// ---------- actions ----------
+const list = document.getElementById('list');
+const nowEl = document.getElementById('now');
+const fillEl = document.getElementById('fill');
+const timeEl = document.getElementById('time');
+
+FILES.forEach(([name, label], i) => {
+  const el = document.createElement('div');
+  el.className = 'item';
+  el.dataset.name = name;
+  el.innerHTML = '<span class="nm"></span><span class="d"></span>';
+  el.querySelector('.nm').textContent = label;
+  el.querySelector('.d').textContent = (i + 1);
+  el.title = name;
+  el.onclick = () => select(i);
+  list.appendChild(el);
+});
+
+function markActive(i) {
+  document.querySelectorAll('.item').forEach((el, k) =>
+    el.classList.toggle('on', k === i));
+}
+
+function select(i) {
+  if (!vrm || i < 0 || i >= FILES.length) return;
+  curIdx = i;
+  markActive(i);
+  const [name, label] = FILES[i];
+  nowEl.textContent = label + '  ·  ' + name;
+  timeEl.textContent = 'loading...';
+
+  loadSkeleton(name);
+
+  loader.load('VRMA_Export/' + name + '.vrma', (gltf) => {
+    const vrmAnim = gltf.userData.vrmAnimations?.[0];
+    if (!vrmAnim) {
+      timeEl.textContent = 'not a VRMA';
+      return;
+    }
+    const newClip = foldMissingBones(createVRMAnimationClip(vrmAnim, vrm), vrmAnim, vrm);
+
+    const prev = action;
+    action = mixer.clipAction(newClip);
+    action.setLoop(THREE.LoopRepeat, Infinity);
+    action.reset().play();
+    if (prev) {
+      action.crossFadeFrom(prev, 0.25, false);
+    }
+    clip = newClip;
+    playing = true;
+    document.getElementById('play').textContent = 'Pause';
+  }, undefined, (err) => {
+    console.error(err);
+    timeEl.textContent = 'load failed';
+  });
+}
+
+// ---------- interaction ----------
+const track = document.getElementById('track');
+track.onclick = (e) => {
+  if (!action || !clip) return;
+  const r = track.getBoundingClientRect();
+  const t = (e.clientX - r.left) / r.width * clip.duration;
+  action.time = Math.max(0, Math.min(clip.duration - 1e-4, t));
+  mixer.update(0);
+};
+
+const playBtn = document.getElementById('play');
+playBtn.onclick = () => {
+  playing = !playing;
+  playBtn.textContent = playing ? 'Pause' : 'Play';
+};
+
+const followBtn = document.getElementById('follow');
+followBtn.onclick = () => {
+  follow = !follow;
+  followBtn.classList.toggle('on', follow);
+  followBtn.style.borderColor = follow ? '#3d6ea8' : '';
+};
+
+const skelBtn = document.getElementById('skel');
+skelBtn.style.borderColor = '';
+skelBtn.onclick = () => {
+  showSkeleton = !showSkeleton;
+  skelBtn.classList.toggle('on', showSkeleton);
+  skelBtn.style.borderColor = showSkeleton ? '#2f9e77' : '';
+  setSkeletonVisible(showSkeleton);
+};
+
+addEventListener('keydown', (e) => {
+  if (e.code === 'Space') { e.preventDefault(); playBtn.click(); }
+  if (e.code === 'KeyB') skelBtn.click();
+  if (e.code === 'ArrowRight') select((curIdx + 1) % FILES.length);
+  if (e.code === 'ArrowLeft') select((curIdx - 1 + FILES.length) % FILES.length);
+});
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+
+// ---------- main loop ----------
+const clock = new THREE.Clock();
+function tick() {
+  requestAnimationFrame(tick);
+  const dt = Math.min(clock.getDelta(), 0.1);
+
+  if (mixer) {
+    if (playing) mixer.update(dt);
+    else mixer.update(0);
+  }
+  if (vrm) vrm.update(dt);
+
+  // The FBX skeleton shares the VRM timeline so the two stay aligned per frame
+  if (fbxMixer && fbxAction) {
+    if (clip && action) {
+      const dur = fbxAction.getClip().duration || 1;
+      fbxAction.time = (action.time % clip.duration) / clip.duration * dur;
+    }
+    fbxMixer.update(0);
+    skeletonGroup.updateMatrixWorld(true);
+    updateSkeletonGeometry();
+  }
+  if (follow && hipsNode) {
+    hipsNode.getWorldPosition(tmp);
+    // Smoothly follow the hips horizontally to keep the character centred
+    followTarget.x += (tmp.x - followTarget.x) * 0.08;
+    followTarget.z += (tmp.z - followTarget.z) * 0.08;
+    followTarget.y += (Math.max(0.3, tmp.y) - followTarget.y) * 0.08;
+    const dx = followTarget.x - prevFollow.x;
+    const dy = followTarget.y - prevFollow.y;
+    const dz = followTarget.z - prevFollow.z;
+    if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 1e-6) {
+      camera.position.x += dx;
+      camera.position.y += dy;
+      camera.position.z += dz;
+      controls.target.set(followTarget.x, followTarget.y + 0.05, followTarget.z);
+      prevFollow.copy(followTarget);
+    }
+  }
+
+  if (clip && action) {
+    const t = action.time % clip.duration;
+    fillEl.style.width = (t / clip.duration * 100) + '%';
+    timeEl.textContent = t.toFixed(2) + '/' + clip.duration.toFixed(2) + 's';
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+resize();
+tick();
+
+// Debug hooks (inspect bone positions from the console when alignment looks off)
+window.__dbg = {
+  wp(name) {
+    const v = new THREE.Vector3();
+    const inVrm = vrm && vrm.scene.getObjectByName(name);
+    const inFbx = fbxRoot && fbxRoot.getObjectByName(name);
+    const out = {};
+    if (inVrm) { inVrm.getWorldPosition(v); out.vrm = v.toArray().map(n => +n.toFixed(3)); }
+    if (inFbx) { inFbx.getWorldPosition(v); out.fbx = v.toArray().map(n => +n.toFixed(3)); }
+    return out;
+  },
+  // Look up a bone by VRM humanoid name (model nodes use VRoid J_Bip_* names)
+  pair(humanBone, ueName) {
+    const v = new THREE.Vector3();
+    const out = {};
+    const vb = vrm && vrm.humanoid && vrm.humanoid.getRawBoneNode(humanBone);
+    if (vb) { vb.getWorldPosition(v); out.vrm = v.toArray().map(n => +n.toFixed(3)); }
+    const fb = fbxRoot && fbxRoot.getObjectByName(ueName);
+    if (fb) { fb.getWorldPosition(v); out.fbx = v.toArray().map(n => +n.toFixed(3)); }
+    return out;
+  },
+  names() {
+    const a = [], b = [];
+    if (vrm) vrm.scene.traverse(o => { if (o.isBone) a.push(o.name); });
+    if (fbxRoot) fbxRoot.traverse(o => { if (o.isBone) b.push(o.name); });
+    return { vrmBones: a.length, fbxBones: b.length, vrmSample: a.slice(0, 6), fbxSample: b.slice(0, 6) };
+  },
+  setTime(t) {
+    if (action) { action.time = t; mixer.update(0); }
+    if (fbxMixer && fbxAction) {
+      const dur = fbxAction.getClip().duration || 1;
+      fbxAction.time = clip ? (t / clip.duration) * dur : t;
+      fbxMixer.update(0);
+    }
+    if (vrm) vrm.update(0);
+    scene.updateMatrixWorld(true);   // otherwise the matrices are one frame stale
+  },
+  view(px, py, pz, tx, ty, tz) {
+    follow = false;
+    document.getElementById('follow').classList.remove('on');
+    camera.position.set(px, py, pz);
+    controls.target.set(tx, ty, tz);
+    controls.update();
+  },
+  // Aim the camera at one bone (VRM humanoid name for the model, UE name for the skeleton)
+  focus(humanBone, ueName, dist) {
+    const p = this.pair(humanBone, ueName);
+    const a = p.vrm || p.fbx;
+    if (!a) return null;
+    const d = dist || 0.5;
+    this.view(a[0] + d * 0.6, a[1] + d * 0.25, a[2] + d * 0.75, a[0], a[1], a[2]);
+    return a;
+  },
+  hideModel(v) { if (vrm) vrm.scene.visible = !v; },
+  // Name + quaternion of every spring joint, to check joint by joint whether it moves
+  springList() {
+    const m = vrm && vrm.springBoneManager;
+    if (!m) return [];
+    return Array.from(m.joints || []).map((j) => {
+      const b = j.bone || (j.settings && j.settings.bone);
+      return {
+        name: (b && b.name) || '?',
+        q: b ? [b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w]
+              .map((v) => +v.toFixed(6)) : [0, 0, 0, 1],
+      };
+    });
+  },
+  // Spring bone status: counts + sampled joint quaternions (should change after a few frames)
+  spring() {
+    const m = vrm && vrm.springBoneManager;
+    if (!m) return { joints: 0 };
+    // in three-vrm 3.x, joints / springBones are Sets, not arrays
+    const js = Array.from(m.joints || []);
+    const sb = Array.from(m.springBones || m._springBones || []);
+    const sample = js.slice(0, 3).map((j) => ({
+      name: (j.bone && j.bone.name) || j.settings?.bone?.name,
+      q: j.bone ? [j.bone.quaternion.x, j.bone.quaternion.y,
+                   j.bone.quaternion.z, j.bone.quaternion.w]
+                  .map((v) => +v.toFixed(5)) : null,
+    }));
+    return { joints: js.length, springs: sb.length, sample };
+  },
+  // Dump every bone name + world position for offline debugging
+  dump() {
+    const v = new THREE.Vector3();
+    const out = { vrm: {}, fbx: {} };
+    if (vrm) vrm.scene.traverse(o => {
+      if (o.isBone) { o.getWorldPosition(v); out.vrm[o.name] = v.toArray().map(n => +n.toFixed(4)); }
+    });
+    if (fbxRoot) fbxRoot.traverse(o => {
+      if (o.isBone) { o.getWorldPosition(v); out.fbx[o.name] = v.toArray().map(n => +n.toFixed(4)); }
+    });
+    return out;
+  },
+};
+</script>
+</body>
+</html>

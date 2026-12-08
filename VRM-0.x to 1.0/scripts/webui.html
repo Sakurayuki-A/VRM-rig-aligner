@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VRM 0.x → 1.0 Converter</title>
+<script src="https://code.iconify.design/iconify-icon/2.1.0/iconify-icon.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/harmonyos-sans-sc-webfont-splitted@1.1.0/dist/index.css">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #191919;
+    font-family: "HarmonyOS Sans SC", system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  #main {
+    padding: 24px;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  .top-row {
+    display: flex;
+    gap: 24px;
+    flex: 1;
+    min-height: 300px;
+    margin-bottom: 24px;
+  }
+  .drop-panel {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #141414;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: background .15s;
+  }
+  .drop-panel::before {
+    content: "";
+    position: absolute;
+    inset: 14px;
+    border: 3px dashed #2e2e2e;
+    border-radius: 10px;
+    pointer-events: none;
+    transition: border-color .15s;
+  }
+  .drop-panel:hover::before, .drop-panel.drag::before { border-color: #4d4d4d; }
+  .drop-panel:hover, .drop-panel.drag { background: #181818; }
+  .drop-inner { text-align: center; padding: 4px 2px; }
+  .dp-big { font-size: 21px; color: #e6e9ef; }
+  .dp-sub { font-size: 13px; color: #6b7280; margin-top: 8px; }
+  .dp-status { font-size: 13px; margin-top: 14px; font-family: Consolas, "Courier New", monospace; }
+  .dp-status.v0 { color: #ff9a66; }
+  .dp-status.v1 { color: #6ee7a0; }
+  .dp-status.bad { color: #ff8a80; }
+  .drop-panel { flex-direction: column; padding: 30px; justify-content: center; }
+  .model-list {
+    display: none;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    grid-template-columns: repeat(auto-fill, 256px);
+    gap: 12px;
+    margin-top: 12px;
+    align-content: start;
+    justify-content: start;
+  }
+  .drop-panel.has-models { justify-content: flex-start; align-items: flex-start; }
+  .drop-panel.has-models .drop-inner { text-align: left; }
+  .drop-panel.has-models .model-list { display: grid; order: 1; width: 100%; }
+  .drop-panel.has-models .dp-big { font-size: 15px; }
+  .drop-panel.has-models .dp-sub { display: none; }
+  .drop-panel.has-models .dp-status { display: none; }
+  .drop-panel.has-models .drop-inner {
+    order: 2;
+    align-self: flex-end;
+    margin-top: 8px;
+    padding: 8px 22px 8px 4px;
+  }
+  .model-row {
+    position: relative;
+    z-index: 1;
+    width: 256px;
+    height: 140px;
+    margin: 0;
+    overflow: hidden;
+    border-radius: 12px;
+    background: #101010;
+    color: #f3f4f6;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    cursor: pointer;
+  }
+  .model-row::before {
+    content: "";
+    position: absolute;
+    width: 112px;
+    height: 112px;
+    background: transparent;
+    border: 8px solid rgba(255, 255, 255, .3);
+    border-radius: 50%;
+    opacity: .35;
+    left: -16px;
+    top: -48px;
+    transition: all .7s;
+    pointer-events: none;
+  }
+  .model-row:hover::before { top: 90px; left: 176px; transform: scale(1.25); filter: blur(8px); }
+  .model-row:not(.current) { opacity: .78; }
+  .model-text { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+  .mr-name {
+    font-weight: 700;
+    font-size: 15px;
+    color: #f3f4f6;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mr-meta { font-family: Consolas, "Courier New", monospace; font-size: 12.5px; color: #8a8a8a; }
+  .info-card {
+    display: flex;
+    flex-direction: column;
+    width: 0;
+    padding: 18px 0;
+    opacity: 0;
+    overflow: hidden;
+    flex-shrink: 0;
+    background: #101010;
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+    transition: width .3s ease, padding .3s ease, opacity .25s ease;
+  }
+  .info-card.show { width: 280px; padding: 18px; opacity: 1; }
+  .info-body {
+    width: 244px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .card-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: #1d1d1d;
+    padding: 10px 14px;
+    margin: -18px -18px 12px;
+  }
+  .tb-name {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 12.5px;
+    color: #c9d1d9;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tb-size {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 12px;
+    color: #8a8a8a;
+    flex-shrink: 0;
+  }
+  .log-window {
+    margin-top: auto;
+    background: #101010;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+  }
+  .log-titlebar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #1d1d1d;
+    padding: 10px 14px;
+  }
+  .log-title {
+    margin-left: 8px;
+    font-size: 12.5px;
+    color: #8a8a8a;
+    font-family: Consolas, "Courier New", monospace;
+  }
+  .log-body {
+    margin: 0;
+    padding: 14px 16px;
+    height: 320px;
+    overflow-y: auto;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 13px;
+    line-height: 1.2;
+    color: #c9d1d9;
+    white-space: pre-wrap;
+    word-break: break-all;
+    scrollbar-width: thin;               /* Firefox */
+    scrollbar-color: #2e2e2e transparent;
+  }
+  .log-body::-webkit-scrollbar { width: 10px; }
+  .log-body::-webkit-scrollbar-track { background: transparent; }
+  .log-body::-webkit-scrollbar-thumb {
+    background: #2e2e2e;
+    border-radius: 8px;
+    border: 2px solid #101010;
+  }
+  .log-body::-webkit-scrollbar-thumb:hover { background: #3d3d3d; }
+
+  /* ===== Toast notifications ===== */
+  #toasts {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 1000;
+    width: 340px;
+    display: flex;
+    flex-direction: column;
+    pointer-events: none;
+  }
+  .toast-slot { margin-bottom: 10px; }
+  .toast {
+    display: block;
+    position: relative;
+    overflow: hidden;
+    background: #101010;
+    color: #c9d1d9;
+    border-radius: 6px;
+    padding: 12px 18px 16px 14px;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, .55);
+  }
+  .toast-progress {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    width: 100%;
+    transform-origin: left center;
+  }
+  .toast.success .toast-progress { background: #4ade80; }
+  .toast.error .toast-progress { background: #ff8a80; }
+  .toast.info .toast-progress { background: #6750A4; }
+  .toast .t-title { font-weight: 700; font-size: 13.5px; color: #e6e9ef; }
+  .toast .t-msg { font-size: 12px; color: #8a8a8a; word-break: break-all; margin-top: 2px; }
+  .log-body .hl { color: #ee5e20; font-weight: 600; }
+  .log-body .er { color: #ff8a80; }
+
+  /* ===== Ink-bleed print effect (per-char + per-line entry) ===== */
+  .log-line {
+    display: block;
+    animation: lineIn 150ms cubic-bezier(.2, .6, .2, 1) both;
+  }
+  @keyframes lineIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to   { opacity: 1; transform: none; }
+  }
+  .ink-ch {
+    display: inline-block;
+    white-space: pre;
+    animation: ink 35ms cubic-bezier(.2, .6, .2, 1) both;
+  }
+  @keyframes ink {
+    0% {
+      opacity: 0;
+      filter: blur(6px);
+      transform: translateY(2px) scale(1.25);
+      text-shadow: 0 0 14px currentColor;
+    }
+    100% {
+      opacity: 1;
+      filter: blur(0);
+      transform: none;
+      text-shadow: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ink-ch, .log-line { animation: none; }
+  }
+  .side-head {
+    padding: 20px 18px 2px;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: #5c626e;
+  }
+  .side-section { padding: 6px 18px 20px; }
+  .side-title {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 11.5px;
+    color: #8a8a8a;
+    margin: 12px 0 10px;
+  }
+  .import-zone {
+    background: #191919;
+    border-radius: 8px;
+    padding: 16px 14px;
+    cursor: pointer;
+    transition: background .15s;
+  }
+  .import-zone:hover, .import-zone.drag { background: #1e1e1e; }
+  .iz-big { font-size: 14px; color: #c9d1d9; }
+  .iz-sub { font-size: 12px; color: #6b7280; margin-top: 4px; }
+  .import-result { margin-top: 12px; }
+  .kv {
+    display: flex;
+    gap: 10px;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 12.5px;
+    line-height: 2;
+  }
+  .kv .k { width: 40px; flex-shrink: 0; color: #5c626e; }
+  .kv .v { color: #c9d1d9; word-break: break-all; }
+  .kv .v.v0 { color: #ff9a66; }
+  .kv .v.v1, .kv .v.ok { color: #6ee7a0; }
+  .kv .v.bad { color: #ff8a80; }
+  .kv a.dl { color: #a98ef5; text-decoration: none; }
+  .kv a.dl:hover { text-decoration: underline; }
+  .convert-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    margin-top: auto;
+    padding: 11px 0;
+    border: 0;
+    border-radius: 8px;
+    background: #191919;
+    color: #b9a7ef;
+    cursor: pointer;
+    transition: background .15s, color .15s;
+  }
+  .convert-btn:hover:not(:disabled) { background: #1e1e1e; color: #cdbdf7; }
+  .convert-btn:active:not(:disabled) { background: #232323; }
+  .convert-btn:disabled { opacity: .35; cursor: not-allowed; }
+  .convert-btn.busy, .convert-btn.busy:disabled,
+  .convert-btn.loading, .convert-btn.loading:disabled { opacity: 1; cursor: wait; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ===== done-state flowing light border ===== */
+  @property --flow {
+    syntax: "<angle>";
+    initial-value: 0deg;
+    inherits: false;
+  }
+  .convert-btn.done {
+    position: relative;
+    z-index: 1;
+  }
+  .convert-btn.done::before {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border-radius: 10px;
+    padding: 2px;
+    background: conic-gradient(
+      from var(--flow),
+      transparent 0deg,
+      rgba(103, 80, 164, .9) 40deg,
+      rgba(185, 167, 239, 1) 60deg,
+      rgba(255, 255, 255, .95) 72deg,
+      transparent 120deg,
+      transparent 360deg
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: flow 2.4s linear infinite;
+    pointer-events: none;
+  }
+  @keyframes flow { to { --flow: 360deg; } }
+  @media (prefers-reduced-motion: reduce) {
+    .convert-btn.done::before { animation: none; }
+  }
+  .convert-btn iconify-icon { vertical-align: -3px; margin: 0 3px; }
+</style>
+</head>
+<body>
+  <main id="main">
+    <div class="top-row">
+      <div class="drop-panel" id="dropPanel">
+        <div class="drop-inner">
+          <div class="dp-big" id="dpBig">Drop .vrm files here</div>
+          <div class="dp-sub">or click to browse · VRM version auto-detected after import</div>
+          <div class="dp-status" id="dpStatus"></div>
+        </div>
+        <div class="model-list" id="modelList"></div>
+      </div>
+      <aside class="info-card" id="infoCard">
+        <div class="card-topbar">
+          <span class="tb-name" id="tbName">Not imported</span>
+          <span class="tb-size" id="tbSize"></span>
+        </div>
+        <div class="info-body">
+          <div class="kv"><span class="k">Version</span><span class="v" id="infoVer">—</span></div>
+          <button class="convert-btn" id="btnConvert" disabled title="Convert to VRM 1.0" aria-label="Convert to VRM 1.0"><iconify-icon icon="tabler:player-play-filled" width="18" height="18"></iconify-icon></button>
+        </div>
+      </aside>
+    </div>
+
+    <div hidden>
+      <div class="side-section">
+        <div class="side-title">01 · Import model</div>
+        <div class="import-zone" id="importZone">
+          <div class="iz-big">Drop .vrm files here</div>
+          <div class="iz-sub">drag here, or click to browse</div>
+        </div>
+        <div class="import-result" id="importResult">
+          <div class="kv"><span class="k">Status</span><span class="v">Not imported</span></div>
+        </div>
+        <input type="file" id="vrmInput" accept=".vrm" hidden>
+      </div>
+    </div>
+
+    <div class="log-window">
+      <div class="log-titlebar">
+        <span class="log-title">logs</span>
+      </div>
+      <pre class="log-body" id="logBody">$ </pre>
+    </div>
+  </main>
+</body>
+<script>
+// ---------- Drop panel: shares one flow with the hidden file input ----------
+const dropPanel = document.getElementById("dropPanel");
+const dpStatus = document.getElementById("dpStatus");
+
+dropPanel.addEventListener("click", () => vrmInput.click());
+dropPanel.addEventListener("dragover", e => { e.preventDefault(); dropPanel.classList.add("drag"); });
+dropPanel.addEventListener("dragleave", () => dropPanel.classList.remove("drag"));
+dropPanel.addEventListener("drop", e => {
+  e.preventDefault(); e.stopPropagation();
+  dropPanel.classList.remove("drag");
+  handleFiles(e.dataTransfer.files);
+});
+
+// ---------- Import a VRM model and check its version ----------
+const importZone = document.getElementById("importZone");
+const vrmInput = document.getElementById("vrmInput");
+const importResult = document.getElementById("importResult");
+const modelList = document.getElementById("modelList");
+const dpBig = document.getElementById("dpBig");
+let currentFile = null;
+let currentVersion = null;
+const models = [];
+let currentModelIndex = -1;
+
+importZone.addEventListener("click", () => vrmInput.click());
+vrmInput.addEventListener("change", () => { handleFiles(vrmInput.files); vrmInput.value = ""; });
+importZone.addEventListener("dragover", e => { e.preventDefault(); importZone.classList.add("drag"); });
+importZone.addEventListener("dragleave", () => importZone.classList.remove("drag"));
+importZone.addEventListener("drop", e => {
+  e.preventDefault(); e.stopPropagation();
+  importZone.classList.remove("drag");
+  handleFiles(e.dataTransfer.files);
+});
+
+async function handleFiles(fileList) {
+  const files = [...fileList].filter(f => f.name.toLowerCase().endsWith(".vrm"));
+  if (!files.length) return;
+  const wasEmpty = models.length === 0;
+  for (const file of files) {
+    appendLog(`[webui] Imported file: ${file.name} (${fmtSize(file.size)})`);
+    let entry;
+    try {
+      const buffer = await file.arrayBuffer();
+      const info = readVrmVersion(buffer);
+      const cls = info.is1 === true ? "v1" : info.is1 === false ? "v0" : "bad";
+      entry = { file, name: file.name, size: file.size, info, cls };
+      appendLog(`[webui] Detected: ${info.ver}`);
+      if (info.is1 === null) {
+        appendLog("[webui] Not recognized as a VRM model", true);
+        toast("Import failed", info.ver, "error");
+      } else {
+        toast("Import successful", `${file.name} · ${info.ver}`, "success");
+      }
+    } catch (err) {
+      entry = { file, name: file.name, size: file.size, info: { ver: "Parse failed", is1: null }, cls: "bad" };
+      appendLog(`[webui] Parse failed: ${err.message}`, true);
+      toast("Import failed", `${file.name}: ${err.message}`, "error");
+    }
+    models.push(entry);
+  }
+  // First import: wait, slide the hint out to the left, then enter the list view
+  let outAnim = null;
+  if (wasEmpty && !REDUCED_MOTION) {
+    await new Promise(r => setTimeout(r, 800));
+    const inner = dropPanel.querySelector(".drop-inner");
+    await new Promise(resolve => {
+      outAnim = inner.animate(
+        [{ transform: "none", opacity: 1 }, { transform: "translateX(-60px)", opacity: 0 }],
+        { duration: 450, easing: "ease-in", fill: "forwards" }
+      );
+      outAnim.onfinish = resolve;
+    });
+  }
+  renderModelList();
+  selectModel(models.length - 1);
+  if (wasEmpty && !REDUCED_MOTION) {
+    // Fade the list in first; only after the page settles does the bottom-right hint slide in from the right (kept hidden meanwhile)
+    const listFade = modelList.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, easing: "ease-out" });
+    listFade.onfinish = () => {
+      setTimeout(() => {
+        if (!dropPanel.classList.contains("has-models")) return;
+        outAnim?.cancel(); // hint text already switched to "imported...", so it is safe to show now
+        dropPanel.querySelector(".drop-inner").animate(
+          [{ transform: "translateX(16px)", opacity: 0 }, { transform: "none", opacity: 1 }],
+          { duration: 380, easing: "ease-out" }
+        );
+      }, 200);
+    };
+  } else {
+    outAnim?.cancel();
+  }
+}
+
+function renderModelList() {
+  dropPanel.classList.toggle("has-models", models.length >= 1);
+  dpBig.textContent = models.length >= 1
+    ? `${models.length} model(s) imported · drop more to add`
+    : "Drop .vrm files here";
+  modelList.innerHTML = models
+    .map((m, i) =>
+      `<div class="model-row${i === currentModelIndex ? " current" : ""}" data-i="${i}">` +
+      `<div class="model-text">` +
+      `<span class="mr-name">${esc(m.name)}</span>` +
+      `<span class="mr-meta">${esc(m.info.ver)} · ${fmtSize(m.size)}</span>` +
+      `</div>` +
+      `</div>`
+    )
+    .join("");
+  modelList.querySelectorAll(".model-row").forEach(row => {
+    row.addEventListener("click", () => selectModel(Number(row.dataset.i)));
+  });
+}
+
+function selectModel(i) {
+  if (i < 0 || i >= models.length) return;
+  currentModelIndex = i;
+  const m = models[i];
+  currentFile = m.file;
+  currentVersion = m.info;
+  btnConvert.disabled = m.info.is1 === null;
+  setButtonState("idle");
+  dpStatus.className = "dp-status " + m.cls;
+  dpStatus.textContent = `${m.name} · ${m.info.ver}`;
+  document.getElementById("infoVer").textContent = m.info.ver;
+  document.getElementById("infoVer").className = "v " + m.cls;
+  document.getElementById("tbName").textContent = m.name;
+  document.getElementById("tbSize").textContent = fmtSize(m.size);
+  document.getElementById("infoCard").classList.add("show");
+  renderModelList();
+}
+
+function fmtSize(n) {
+  if (n > 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
+  if (n > 1024) return (n / 1024).toFixed(0) + " KB";
+  return n + " B";
+}
+
+function esc(s) {
+  return (s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+const REDUCED_MOTION = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function toast(title, msg = "", type = "info", timeout = 3000) {
+  let box = document.getElementById("toasts");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "toasts";
+    document.body.appendChild(box);
+  }
+  const slot = document.createElement("div");
+  slot.className = "toast-slot";
+  const t = document.createElement("div");
+  t.className = "toast " + type;
+  t.innerHTML =
+    `<div class="t-title">${esc(title)}</div>` +
+    (msg ? `<div class="t-msg">${esc(msg)}</div>` : "") +
+    `<span class="toast-progress"></span>`;
+  slot.appendChild(t);
+  box.appendChild(slot);
+
+  if (!REDUCED_MOTION) {
+    // Entry: float up and fade in
+    t.animate(
+      [{ opacity: 0, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }],
+      { duration: 180, easing: "ease-out" }
+    );
+  }
+
+  const progress = t.querySelector(".toast-progress");
+  progress.style.transition = `transform ${timeout}ms linear`;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => { progress.style.transform = "scaleX(0)"; });
+  });
+
+  setTimeout(() => dismissSlot(slot), timeout);
+}
+
+function dismissSlot(slot) {
+  if (REDUCED_MOTION) { slot.remove(); return; }
+  const height = slot.offsetHeight;
+  slot.style.overflow = "hidden";
+  // Exit: collapse to the measured height so the toast below is pushed up from frame one
+  const anim = slot.animate(
+    [
+      { height: height + "px", opacity: 1, marginBottom: "10px", transform: "none" },
+      { height: "0px", opacity: 0, marginBottom: "0px", transform: "translateX(26px)" }
+    ],
+    { duration: 260, easing: "cubic-bezier(.2, .6, .2, 1)", fill: "forwards" }
+  );
+  anim.onfinish = () => slot.remove();
+}
+
+function kvRow(k, v, cls = "") {
+  return `<div class="kv"><span class="k">${k}</span><span class="v ${cls}">${v}</span></div>`;
+}
+
+// ---------- Start conversion ----------
+const btnConvert = document.getElementById("btnConvert");
+const logBody = document.getElementById("logBody");
+
+async function startConversion() {
+  if (!currentFile) return;
+  if (btnState === "busy") return; // already converting
+  btnConvert.disabled = true;
+  setButtonState("busy"); // arrow slides out right -> spinner slides in from left and spins
+  logRendered = 0; // new job: append the log from scratch
+  toast("Conversion started", currentFile.name, "info");
+  const st0 = document.getElementById("jobState");
+  if (st0) { st0.textContent = "Uploading…"; st0.className = "v"; }
+  const form = new FormData();
+  form.append("file", currentFile, currentFile.name);
+  form.append("mode", "convert");
+  form.append("suffix", "_vrm1");
+  try {
+    const res = await fetch("/api/convert", { method: "POST", body: form });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    watchJob(data.id);
+  } catch (err) {
+    setButtonState("idle");
+    appendLog(`[webui] Upload failed: ${err.message}`, true);
+  }
+}
+
+btnConvert.addEventListener("click", () => {
+  // Done state: clicking the button downloads the last result
+  if (btnState === "done" && lastDoneJobId) {
+    const a = document.createElement("a");
+    a.href = "/api/download/" + lastDoneJobId;
+    a.download = lastDoneOutput || "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return;
+  }
+  startConversion();
+});
+
+// ---------- Button state machine: idle -> busy -> done, one icon element swapped by state ----------
+const BTN_ICONS = {
+  idle: "tabler:player-play-filled",
+  busy: "tabler:loader-2",
+  done: "tabler:download",
+};
+let btnState = "idle";
+let iconAnims = [];
+let lastDoneJobId = null;
+let lastDoneOutput = null;
+
+function clearIconAnims() {
+  iconAnims.forEach(a => a.cancel());
+  iconAnims = [];
+}
+
+function setButtonState(state) {
+  if (btnState === state) return;
+  const prev = btnState;
+  btnState = state;
+  btnConvert.classList.toggle("loading", state === "busy");
+  btnConvert.classList.toggle("done", state === "done");
+  const icon = btnConvert.querySelector("iconify-icon");
+  if (REDUCED_MOTION || prev === "done") {
+    clearIconAnims();
+    icon.setAttribute("icon", BTN_ICONS[state]);
+    if (state === "busy") startSpin(icon);
+    return;
+  }
+  clearIconAnims();
+  // Old icon slides out right (fill pinned so no gap shows during the swap)
+  const slideOut = icon.animate(
+    [{ transform: "none", opacity: 1 }, { transform: "translateX(14px)", opacity: 0 }],
+    { duration: 110, easing: "ease-in", fill: "forwards" }
+  );
+  iconAnims.push(slideOut);
+  slideOut.onfinish = () => {
+    if (btnState !== state) return; // state changed meanwhile
+    icon.setAttribute("icon", BTN_ICONS[state]);
+    clearIconAnims(); // clear leftover fill so the new icon is visible immediately
+    // New icon entry: done = flip up from below, otherwise slide in from the left
+    const enter = state === "done"
+      ? [{ opacity: 0, transform: "rotateX(-90deg) translateY(8px)" }, { opacity: 1, transform: "none" }]
+      : [{ transform: "translateX(-14px)", opacity: 0 }, { transform: "none", opacity: 1 }];
+    icon.style.transformOrigin = state === "done" ? "50% 100%" : "50% 50%";
+    const slideIn = icon.animate(enter, { duration: 170, easing: "ease-out" });
+    iconAnims.push(slideIn);
+    // Start the infinite spin only after the busy icon has slid into place (animations on one element run in order)
+    if (state === "busy") {
+      slideIn.onfinish = () => {
+        if (btnState !== "busy") return;
+        iconAnims.push(icon.animate(
+          [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
+          { duration: 600, iterations: Infinity, easing: "linear" }
+        ));
+      };
+    }
+  };
+}
+
+function startSpin(icon) {
+  iconAnims.push(icon.animate(
+    [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
+    { duration: 600, iterations: Infinity, easing: "linear" }
+  ));
+}
+
+function inkLine(text, baseDelay) {
+  // 35ms per character, 4ms stagger between neighbours
+  const chars = [...String(text)];
+  return chars
+    .map((ch, i) => {
+      const delay = Math.min(baseDelay + i * 4, 4000);
+      const safe = ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch;
+      return `<span class="ink-ch" style="animation-delay:${delay}ms">${safe}</span>`;
+    })
+    .join("");
+}
+
+// ---------- Line-by-line print queue: finish one line before the next ----------
+const printQueue = [];
+let printing = false;
+let logRendered = 0;
+
+function initLogBody() {
+  if (logBody.dataset.init !== "1") { logBody.innerHTML = ""; logBody.dataset.init = "1"; }
+}
+
+let follow = true; // pause auto-follow while the user scrolls up
+
+function userScrollCheck() {
+  const dist = logBody.scrollHeight - logBody.scrollTop - logBody.clientHeight;
+  follow = dist < 80;
+}
+logBody.addEventListener("wheel", () => setTimeout(userScrollCheck, 50));
+logBody.addEventListener("touchmove", () => setTimeout(userScrollCheck, 50));
+
+function autoScroll() {
+  if (!follow) return;
+  const dist = logBody.scrollHeight - logBody.scrollTop - logBody.clientHeight;
+  if (dist > 400) {
+    // Large batches: smooth scrolling cannot keep up, so jump to the bottom
+    logBody.scrollTop = logBody.scrollHeight;
+  } else {
+    logBody.scrollTo({ top: logBody.scrollHeight, behavior: "smooth" });
+  }
+}
+
+function appendLog(line, isError) {
+  initLogBody();
+  printQueue.push({ text: line, cls: isError ? "er" : "" });
+  startPrinter();
+}
+
+function enqueueDetected(lines) {
+  initLogBody();
+  for (const l of lines) {
+    const cls = /\[vrm0->vrm1\]|\[validate\]|\[webui\]/.test(l)
+      ? "hl"
+      : /FAILED|ERROR|Traceback/.test(l)
+        ? "er"
+        : "";
+    printQueue.push({ text: l, cls });
+  }
+  startPrinter();
+}
+
+function lineDuration(text) {
+  return [...text].length * 4 + 35;
+}
+
+function startPrinter() {
+  if (printing) return;
+  printing = true;
+  printNext();
+}
+
+function printNext() {
+  if (!printQueue.length) { printing = false; return; }
+  const { text, cls } = printQueue.shift();
+  const span = document.createElement("span");
+  span.className = "log-line" + (cls ? " " + cls : "");
+
+  if (printQueue.length > 8) {
+    // When the backlog is large, flush it so the log stays live
+    span.textContent = text;
+    logBody.appendChild(span);
+    autoScroll();
+    printNext();
+    return;
+  }
+
+  span.innerHTML = inkLine(text, 0);
+  logBody.appendChild(span);
+  autoScroll();
+  setTimeout(printNext, lineDuration(text));
+}
+
+function renderLogs(lines) {
+  const fresh = lines.slice(logRendered);
+  logRendered = lines.length;
+  enqueueDetected(fresh);
+}
+
+function watchJob(id) {
+  const timer = setInterval(async () => {
+    let job;
+    try {
+      const res = await fetch("/api/job/" + id);
+      job = await res.json();
+    } catch { return; }
+    renderLogs(job.log || []);
+    if (job.status === "running") {
+      const s = document.getElementById("jobState");
+      if (s && s.textContent !== "Converting…") { s.textContent = "Converting…"; s.className = "v"; }
+    }
+    if (job.status === "done" || job.status === "error") {
+      clearInterval(timer);
+      const ok = job.status === "done" && job.output_name;
+      const st = document.getElementById("jobState");
+      const v = job.validation || {};
+      if (st) {
+        if (ok) {
+          st.textContent = v.ok ? "Done · validation passed" : "Done · validation failed";
+          st.className = "v " + (v.ok ? "ok" : "bad");
+        } else {
+          st.textContent = "Failed";
+          st.className = "v bad";
+        }
+      }
+      appendLog(
+        ok
+          ? `[webui] Done: ${job.output_name} (official schema validation ${v.ok ? "passed" : "failed"})`
+          : `[webui] ${job.error || "Conversion failed"}`,
+        !ok
+      );
+      if (ok && v.ok) {
+        toast("Conversion complete", `${job.output_name} · official schema validation passed`, "success", 4000);
+      } else if (ok) {
+        toast("Converted, but validation failed", job.output_name, "error", 4500);
+      } else {
+        toast("Conversion failed", job.error || "Unknown error", "error", 4500);
+      }
+      if (ok) {
+        importResult.insertAdjacentHTML(
+          "beforeend",
+          kvRow("Output", `<a class="dl" href="/api/download/${id}" download="${esc(job.output_name)}">${esc(job.output_name)} ⭳</a>`)
+        );
+      }
+      setButtonState(ok ? "done" : "idle"); // success -> download icon, failure -> back to arrow
+      if (ok) { lastDoneJobId = id; lastDoneOutput = job.output_name; }
+      btnConvert.disabled = false;
+    }
+  }, 700);
+}
+
+function readVrmVersion(buffer) {
+  const view = new DataView(buffer);
+  if (view.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67) { // 'glTF'
+    return { ver: "Not a glTF/VRM file", is1: null };
+  }
+  const jsonLength = view.getUint32(12, true);
+  const jsonType = view.getUint32(16, true);
+  if (jsonType !== 0x4e4f534a) { // 'JSON'
+    return { ver: "Invalid GLB structure", is1: null };
+  }
+  const text = new TextDecoder().decode(new Uint8Array(buffer, 20, jsonLength));
+  const json = JSON.parse(text);
+  const ext = json.extensions || {};
+  if (ext.VRMC_vrm) return { ver: "VRM " + (ext.VRMC_vrm.specVersion || "1.0"), is1: true };
+  if (ext.VRM) return { ver: "VRM 0.x (needs conversion)", is1: false };
+  return { ver: "glTF (not VRM)", is1: null };
+}
+</script>
+</html>

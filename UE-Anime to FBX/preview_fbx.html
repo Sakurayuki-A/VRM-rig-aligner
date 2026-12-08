@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>KAWAII ANIMATIONS - FBX preview</title>
+<style>
+  :root {
+    --bg: #161616; --panel: #1c1c1c; --line: #2e2e2e;
+    --fg: #ececec; --dim: #8a8a8a; --accent: #00DECB;
+    --accent-dim: rgba(0, 222, 203, .16);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--fg);
+    font: 13px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  #app { display: flex; height: 100%; }
+  #side { width: 268px; flex: none; background: var(--panel);
+    border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+  #side h1 { font-size: 12px; font-weight: 600; letter-spacing: .06em;
+    color: var(--dim); margin: 16px 16px 8px; text-transform: uppercase; }
+  #list { flex: 1; overflow-y: auto; padding: 0 8px 12px; }
+  .item { padding: 7px 10px; border-radius: 6px; cursor: pointer;
+    color: var(--dim); white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; }
+  .item:hover { background: #232323; color: var(--fg); }
+  .item.on { background: var(--accent-dim); color: var(--accent); }
+  .item .d { float: right; font-variant-numeric: tabular-nums;
+    opacity: .55; font-size: 11px; }
+  #bar { border-top: 1px solid var(--line); padding: 12px 14px 14px; }
+  #name { font-size: 12px; color: var(--fg); margin-bottom: 8px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #track { height: 4px; background: #262626; border-radius: 2px; cursor: pointer; }
+  #fill { height: 100%; width: 0; background: var(--accent); border-radius: 2px; }
+  #ctrl { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  button { background: #262626; color: var(--fg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 12px; cursor: pointer; font: inherit; }
+  button:hover { border-color: #444; }
+  #time { color: var(--dim); font-variant-numeric: tabular-nums;
+    margin-left: auto; font-size: 12px; }
+  #stage { flex: 1; position: relative; }
+  canvas { display: block; }
+  #hint { position: absolute; inset: 0; display: flex; align-items: center;
+    justify-content: center; text-align: center; padding: 40px;
+    color: var(--dim); pointer-events: none; }
+  #hint code { background: #222; padding: 2px 6px; border-radius: 4px;
+    color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>KAWAII ANIMATIONS · 15</h1>
+    <div id="list"></div>
+    <div id="bar">
+      <div id="name">—</div>
+      <div id="track"><div id="fill"></div></div>
+      <div id="ctrl">
+        <button id="play">Pause</button>
+        <button id="reset">Reset view</button>
+        <span id="time">0.00 / 0.00 s</span>
+      </div>
+    </div>
+  </aside>
+  <main id="stage"><div id="hint">Loading three.js...</div></main>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const FILES = [
+  ['Anim_KA_Idle01_breathing', 'Idle breathing'],
+  ['Anim_KA_Walk01', 'Walk'],
+  ['Anim_KA_Run01', 'Run'],
+  ['Anim_KA_Jump01_Loop', 'Jump'],
+  ['Anim_KA_Combat_BareHands_Combo1', 'Bare-hand combo'],
+  ['Anim_KA_Speak01_Normal_Loop', 'Talk'],
+  ['Anim_KA_Death_Ground', 'Death (ground)'],
+  ['Anim_KA_Idle13_Dance01', 'Dance'],
+  ['Anim_KA_Idle18_Shy', 'Shy'],
+  ['Anim_KA_Idle36_Yay', 'Yay'],
+  ['Anim_KA_Idle41_CuteShyPose', 'Cute shy'],
+  ['Anim_KA_Idle45_WaveHandSlightly', 'Slight wave'],
+  ['Anim_KA_Idle71_CatPose', 'Cat paw'],
+  ['Anim_KA_Idle73_IdolPose', 'Idol pose'],
+  ['Anim_KA_Idle74_Cheer', 'Cheer'],
+];
+
+const stage = document.getElementById('stage');
+const hint = document.getElementById('hint');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x161616);
+scene.add(new THREE.GridHelper(400, 20, 0x353535, 0x242424));
+const axes = new THREE.AxesHelper(60);      // red=+X green=+Y blue=+Z
+scene.add(axes);
+
+const camera = new THREE.PerspectiveCamera(38, 1, 1, 6000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 90, 0);
+controls.enableDamping = true;
+
+function resetView() {
+  camera.position.set(230, 165, 320);
+  controls.target.set(0, 90, 0);
+  controls.update();
+}
+resetView();
+
+let current = null, mixer = null, action = null, clip = null;
+let playing = true, curName = '';
+
+const boneMat = new THREE.LineBasicMaterial({ color: 0x00decb });
+const jointMat = new THREE.PointsMaterial({ color: 0xa8fff5, size: 4, sizeAttenuation: false });
+const rootMarker = new THREE.Mesh(
+  new THREE.SphereGeometry(6, 16, 12),
+  new THREE.MeshBasicMaterial({ color: 0xff6b6b }));
+
+function clearCurrent() {
+  if (!current) return;
+  scene.remove(current);
+  current.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.isSkeletonHelper) { o.dispose && o.dispose(); }
+  });
+  current = null; mixer = null; action = null; clip = null;
+}
+
+function buildSkeletonVisual(root) {
+  const group = new THREE.Group();
+  group.add(root);
+
+  const helper = new THREE.SkeletonHelper(root);
+  helper.material = boneMat;
+  group.add(helper);
+
+  // joint dots
+  const pts = [];
+  root.traverse(o => { if (o.isBone) pts.push(new THREE.Vector3()); });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(pts.length * 3), 3));
+  const joints = new THREE.Points(geo, jointMat);
+  joints.frustumCulled = false;
+  group.add(joints);
+  group.userData.joints = joints;
+
+  // root bone marker
+  const rootBone = root.getObjectByName('root') || root;
+  rootBone.add(rootMarker.clone());
+
+  return group;
+}
+
+function updateJoints() {
+  const g = current && current.userData.joints;
+  if (!g) return;
+  const arr = g.geometry.attributes.position.array;
+  let i = 0;
+  current.traverse(o => {
+    if (o.isBone) {
+      o.getWorldPosition(tmpV);
+      arr[i++] = tmpV.x; arr[i++] = tmpV.y; arr[i++] = tmpV.z;
+    }
+  });
+  g.geometry.attributes.position.needsUpdate = true;
+  g.geometry.setDrawRange(0, i / 3);
+}
+const tmpV = new THREE.Vector3();
+
+const loader = new FBXLoader();
+
+function load(name) {
+  curName = name;
+  document.getElementById('name').textContent = name;
+  document.getElementById('time').textContent = 'loading...';
+  loader.load('FBX_Export/' + name + '.fbx', (obj) => {
+    clearCurrent();
+    const g = buildSkeletonVisual(obj);
+    scene.add(g);
+    current = g;
+
+    if (obj.animations.length) {
+      clip = obj.animations[0];
+      mixer = new THREE.AnimationMixer(obj);
+      action = mixer.clipAction(clip);
+      action.setLoop(THREE.LoopRepeat, Infinity);
+      action.play();
+      playing = true;
+      document.getElementById('play').textContent = 'Pause';
+    }
+    hint.style.display = 'none';
+    updateJoints();
+    markActive(name);
+  }, undefined, (err) => {
+    document.getElementById('time').textContent = 'load failed';
+    hint.style.display = 'flex';
+    hint.innerHTML = 'Cannot load <code>FBX_Export/' + name + '.fbx</code><br><br>' +
+      'Browsers forbid reading local files over file://. Start a static server in this folder:<br><br>' +
+      '<code>python -m http.server 8000</code><br><br>' +
+      'then open <code>http://localhost:8000/preview.html</code>';
+    console.error(err);
+  });
+}
+
+function markActive(name) {
+  document.querySelectorAll('.item').forEach(el => {
+    el.classList.toggle('on', el.dataset.name === name);
+  });
+}
+
+// list
+const list = document.getElementById('list');
+FILES.forEach(([name, label], i) => {
+  const el = document.createElement('div');
+  el.className = 'item';
+  el.dataset.name = name;
+  el.textContent = label;
+  el.title = name;
+  el.onclick = () => load(name);
+  list.appendChild(el);
+});
+
+// progress bar
+const track = document.getElementById('track');
+const fill = document.getElementById('fill');
+track.onclick = (e) => {
+  if (!action) return;
+  const r = track.getBoundingClientRect();
+  const t = (e.clientX - r.left) / r.width * clip.duration;
+  action.time = Math.max(0, Math.min(clip.duration - 1e-4, t));
+  mixer.update(0);
+};
+
+document.getElementById('play').onclick = () => {
+  if (!action) return;
+  playing = !playing;
+  action.paused = !playing;
+  document.getElementById('play').textContent = playing ? 'Pause' : 'Play';
+};
+document.getElementById('reset').onclick = resetView;
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+
+const clock = new THREE.Clock();
+function tick() {
+  requestAnimationFrame(tick);
+  const dt = clock.getDelta();
+  if (mixer) {
+    mixer.update(playing ? dt : 0);
+    updateJoints();
+    if (clip) {
+      const t = action.time % clip.duration;
+      fill.style.width = (t / clip.duration * 100) + '%';
+      document.getElementById('time').textContent =
+        t.toFixed(2) + ' / ' + clip.duration.toFixed(2) + ' s';
+    }
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+resize();
+tick();
+load(FILES[0][0]);
+</script>
+</body>
+</html>
